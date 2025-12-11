@@ -1,0 +1,138 @@
+---
+description: How to add a new gRPC service in this TypeScript project
+globs:
+  - protos/*.proto
+  - src/server.ts
+  - generated/*.ts
+alwaysApply: false
+---
+
+# Adding a New Service (Connect/gRPC)
+
+This project uses **Connect** from Buf, which serves both gRPC-compatible and JSON/HTTP endpoints on a **single port**.
+
+## Architecture
+
+- Single port (default 3000) handles:
+  - Connect protocol (JSON or binary) - works with any HTTP client
+  - gRPC-Web - works with browser clients
+  - gRPC (requires HTTP/2 with TLS in production)
+
+## Step 1: Create the Proto Definition
+
+Create a new `.proto` file in `protos/`:
+
+```protobuf
+syntax = "proto3";
+
+package mypackage;
+
+import "google/api/annotations.proto";
+
+service MyService {
+  rpc MyMethod (MyRequest) returns (MyResponse) {
+    option (google.api.http) = {
+      post: "/v1/myservice/mymethod"
+      body: "*"
+    };
+  }
+}
+
+message MyRequest {
+  string field1 = 1;
+  int32 field2 = 2;
+}
+
+message MyResponse {
+  string result = 1;
+}
+```
+
+## Step 2: Generate TypeScript Types
+
+```bash
+npm run proto:gen
+```
+
+This generates `generated/<service>_pb.ts` with:
+- Message types (`MyRequest`, `MyResponse`)
+- Service definition (`MyService`)
+
+## Step 3: Implement the Service
+
+Create `src/utils/MyService.ts`:
+
+```typescript
+import { ConnectError, Code } from '@connectrpc/connect';
+import type { ServiceImpl } from '@connectrpc/connect';
+import { MyService } from '../../generated/myservice_pb';
+
+export const myServiceImpl: ServiceImpl<typeof MyService> = {
+  async myMethod(req) {
+    console.log(`[Connect] MyMethod: ${req.field1}`);
+    
+    // Return response (type-safe)
+    return { result: `Hello ${req.field1}` };
+    
+    // Or throw errors:
+    // throw new ConnectError('Something went wrong', Code.InvalidArgument);
+  },
+};
+```
+
+## Step 4: Register in server.ts
+
+Update `src/server.ts`:
+
+```typescript
+import { MyService } from '../generated/myservice_pb';
+import { myServiceImpl } from './utils';
+
+function routes(router: ConnectRouter) {
+  router.service(Calculator, calculatorServiceImpl);
+  router.service(MyService, myServiceImpl);  // Add new service
+}
+```
+
+## Step 5: Export from Index
+
+Add to `src/utils/index.ts`:
+
+```typescript
+export * from './MyService';
+```
+
+## Testing
+
+**HTTP/JSON (Connect protocol):**
+```bash
+curl -X POST http://localhost:3000/mypackage.MyService/MyMethod \
+  -H "Content-Type: application/json" \
+  -d '{"field1": "test", "field2": 42}'
+```
+
+**With Connect client (TypeScript):**
+```typescript
+import { createClient } from '@connectrpc/connect';
+import { createConnectTransport } from '@connectrpc/connect-web';
+import { MyService } from './generated/myservice_pb';
+
+const transport = createConnectTransport({ baseUrl: 'http://localhost:3000' });
+const client = createClient(MyService, transport);
+const response = await client.myMethod({ field1: 'test', field2: 42 });
+```
+
+## Key Files
+
+- `protos/*.proto` - Proto definitions
+- `protos/google/api/` - HTTP annotation imports
+- `generated/*_pb.ts` - Generated types (DO NOT EDIT)
+- `src/utils/*Service.ts` - Service implementations
+- `src/server.ts` - Unified server entrypoint
+
+## Scripts
+
+- `npm run start` - Start server on port 3000
+- `npm run dev` - Start with watch mode
+- `npm run proto:gen` - Regenerate TypeScript from protos
+- `npm test` - Run tests
